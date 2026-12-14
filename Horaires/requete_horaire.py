@@ -268,4 +268,10 @@ df_horaires = collecter(API_KEY, stops, line_names)
 print(df_horaires)
 
 collecte_at = pd.Timestamp.now(tz="Europe/Paris")
-df_horaires.to_csv("Horaires/prim-" + str(collecte_at) + ".csv", index=False)
+
+# On formate la date pour éviter les caractères ":" interdits dans les noms de fichiers sous Windows, puis on crée le fichier CSV.
+
+df_horaires.to_csv(
+    "Horaires/prim-" + collecte_at.strftime("%Y-%m-%d_%H-%M-%S") + ".csv",
+    index=False
+)
