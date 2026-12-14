@@ -224,3 +224,6 @@ __marimo__/
 
 # Fichiers trop gros
 gtfs/shapes.txt
+
+# Fichiers CSV générés lors de la collecte des horaires
+Horaires/prim-*.csv
