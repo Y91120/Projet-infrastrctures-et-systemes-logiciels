@@ -155,7 +155,7 @@ SHAPES = Path(__file__).parent.parent / "gtfs" / "shapes.parquet"
 
 @pytest.mark.skipif(not SHAPES.exists(), reason="gtfs/shapes.parquet absent")
 def test_vrai_trace_4606():
-    trace = TraceLigne.depuis_gtfs(SHAPES, "4606")
+    trace = TraceLigne.depuis_gtfs(SHAPES, "IDFM:C01567")
     r = estimer_position(preparer_arrets(faire_df()), "2026-12-13T11:26:00+01:00", trace=trace)
     assert r["status"] == "estimated" and r["method"] == "shape_interpolation"
     assert r["progress"] == pytest.approx(0.5775, abs=1e-4)
