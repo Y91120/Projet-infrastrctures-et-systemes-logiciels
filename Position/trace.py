@@ -37,14 +37,26 @@ class TraceLigne:
         ]
 
     @classmethod
-    def depuis_gtfs(cls, chemin_parquet: Path | str, ligne: str) -> "TraceLigne":
+    def depuis_gtfs(cls, chemin_parquet: Path | str, route_id: str) -> "TraceLigne":
         """Charge le tracé d'une ligne (ex. "4606") depuis ``gtfs/shapes.parquet``."""
         shapes = pd.read_parquet(chemin_parquet)
-        lignes = shapes[shapes["route_short_name"] == ligne]
-        if lignes.empty:
-            raise ValueError(f"Ligne introuvable dans les shapes : {ligne}")
+        """
+        On utilise route_id car route_short_name n'est pas unique
+        dans le référentiel (ex : 702).
+        """
+        lignes = shapes[shapes["route_id"] == route_id]
+
+        if len(lignes) != 1:
+            raise ValueError(f"Impossible d'identifier le tracé de {route_id}.")
+        
         geom = wkb.loads(bytes(lignes.iloc[0]["shape"]))
-        segs = [list(g.coords) for g in geom.geoms] if geom.geom_type == "MultiLineString" else [list(geom.coords)]
+
+        if geom.geom_type == "MultiLineString":
+            segs = [list(g.coords) for g in geom.geoms]
+        elif geom.geom_type == "LineString":
+            segs = [list(geom.coords)]
+        else:
+            raise ValueError(f"Type de géométrie non pris en charge : {geom.geom_type}")
         return cls(segs)
 
     def _vers_metres(self, lat: float, lon: float) -> tuple[float, float]:
