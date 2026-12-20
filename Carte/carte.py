@@ -1,6 +1,7 @@
-"""Carte interactive du 4606 : tracé + arrêts + prochains passages + position ESTIMÉE d'un bus.
+"""Carte interactive d'une ligne de bus : tracé + arrêts + prochains passages + position ESTIMÉE d'un bus.
 
 Lancer depuis la racine du repo :  python Carte/carte.py   -> écrit carte.html
+La carte est générée à partir du dernier CSV disponible dans Horaires/.
 """
 import sys
 from pathlib import Path
@@ -17,18 +18,39 @@ from Position.position_bus import (  # noqa: E402
 )
 from Position.trace import TraceLigne  # noqa: E402
 
-LIGNE = "4606"
+
 JOURNEY_ID = None        # None = choix automatique ; sinon ex. "526RDSACLAY:VehicleJourney::12254020:LOC"
 HEURE_SIMULATION = None  # None = heure actuelle ; sinon ex. "2026-12-13 11:26:00" (heure de Paris)
 
 
-def charger_trace(ligne: str):
-    """Renvoie (liste de segments [(lon, lat), ...], couleur hex) du tracé GTFS de la ligne."""
+def charger_trace(route_id: str):
+    """
+    Récupère les tracés et la couleur de la ligne à partir de route_id.
+    Exemple : "IDFM:C01567" pour le bus 4606.
+    """
     shapes = pd.read_parquet(ROOT / "gtfs" / "shapes.parquet")
-    row = shapes[shapes["route_short_name"] == ligne].iloc[0]
+    # On utilise route_id car plusieurs lignes peuvent avoir le même route_short_name.
+    lignes = shapes[shapes["route_id"] == route_id]
+    if len(lignes) != 1:
+        raise ValueError(f"Impossible d'identifier le tracé de {route_id}.")
+
+    row = lignes.iloc[0]
     geom = wkb.loads(bytes(row["shape"]))
-    segments = [list(g.coords) for g in geom.geoms] if geom.geom_type == "MultiLineString" else [list(geom.coords)]
-    return segments, "#" + (row["route_color"] or "1f77b4")
+
+    # Le nombre de tracés dépend des parcours de la ligne.
+    if geom.geom_type == "MultiLineString":
+        segments = [list(g.coords) for g in geom.geoms] 
+    elif geom.geom_type == "LineString":
+        segments = [list(geom.coords)]
+    else :
+        raise ValueError(f"Type de géométrie non pris en charge : {geom.geom_type}")
+
+    couleur = row["route_color"]
+    # On utilise une couleur par défaut si route_color n'est pas renseigné.
+    if pd.isna(couleur) or not couleur:
+        couleur = "1f77b4"
+
+    return segments, "#" + couleur
 
 
 def charger_horaires_recents() -> tuple[pd.DataFrame, str]:
@@ -36,7 +58,7 @@ def charger_horaires_recents() -> tuple[pd.DataFrame, str]:
     csv = max((ROOT / "Horaires").glob("prim-*.csv"), key=lambda p: p.stat().st_mtime)
     df = pd.read_csv(csv, dtype={"stop_id": "string"})
     df["passage"] = pd.to_datetime(
-        df["expected_arrival"].fillna(df["expected_departure"]), utc=True
+        df["expected_arrival"].fillna(df["expected_departure"]), format="mixed", utc=True
     ).dt.tz_convert("Europe/Paris")
     return df, csv.name
 
@@ -110,14 +132,39 @@ def ajouter_bus(m: folium.Map, df: pd.DataFrame, trace: TraceLigne | None = None
 
 
 def main() -> None:
-    segments, couleur = charger_trace(LIGNE)
     df, nom_csv = charger_horaires_recents()
 
+    # On vérifie que le CSV contient les prévisions d'une seule ligne.
+    line_refs = df["line_ref"].dropna().unique()
+    if len(line_refs) != 1 or df["line_ref"].isna().any():
+        raise ValueError("Le CSV doit contenir une seule valeur de line_ref.")
+
+    line_ref = line_refs[0]
+
+    # On passe du format PRIM au format GTFS.
+    # exemple : STIF:Line::C01567: -> IDFM:C01567
+    
+    identifiant = line_ref.removeprefix("STIF:Line::").removesuffix(":")
+    route_id = f"IDFM:{identifiant}"
+    segments, couleur = charger_trace(route_id)
+
+    # On récupère les coordonnées de tous les tracés de la ligne.
+    latitudes = [lat for coords in segments for lon, lat, *_ in coords]
+    longitudes = [lon for coords in segments for lon, lat, *_ in coords]
+
+    # On calcule les limites géographiques du parcours.
+    lat_min, lat_max = min(latitudes), max(latitudes)
+    lon_min, lon_max = min(longitudes), max(longitudes)
+
+    # On centre la carte sur le parcours de la ligne sélectionnée.
     m = folium.Map(
-        location=[48.711, 2.155], zoom_start=14,
+        location=[(lat_min + lat_max) / 2, (lon_min + lon_max) / 2],
         tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
         attr="Tiles © Esri",
     )
+    # On adapte le zoom pour que tous les tracés soient visibles.
+    m.fit_bounds([[lat_min, lon_min], [lat_max, lon_max]])
+
     for coords in segments:
         folium.PolyLine([(lat, lon) for lon, lat, *_ in coords], color=couleur, weight=5, opacity=.8).add_to(m)
 
@@ -130,7 +177,7 @@ def main() -> None:
             popup=folium.Popup(html, max_width=250), tooltip=nom,
         ).add_to(m)
 
-    ajouter_bus(m, df, TraceLigne.depuis_gtfs(ROOT / "gtfs" / "shapes.parquet", LIGNE))
+    ajouter_bus(m, df, TraceLigne.depuis_gtfs(ROOT / "gtfs" / "shapes.parquet", route_id))
     m.save(ROOT / "carte.html")
     print(f"OK : carte.html ({nom_csv})")
 

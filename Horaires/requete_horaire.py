@@ -1,30 +1,66 @@
 import pandas as pd
 import requests
 import os
-
-from datetime import datetime
+import argparse
+from pathlib import Path
 from dotenv import load_dotenv
 
-maintenant = datetime.now()
 
-line_names = ["4606"]
+def identifier_ligne(identifiant: str) -> tuple[str, str]:
+    """
+    Retourne line_ref et line_name à partir de l'identifiant de la ligne.
+    Exemple : "C01567" -> ("STIF:Line::C01567:", "4606").
+    """
 
-# Loader le fichier .env (chacun l'a en local, personne ne le push .env est dans le gitignore)
-load_dotenv(".env")
-API_KEY = os.getenv("PRIM_API_KEY")
+    # On récupère le chemin du fichier (indépendamment du dossier d'exécution)
+    chemin = Path(__file__).resolve().parent.parent / "gtfs" / "shapes.parquet"
 
-# Vérification de la présence du jeton
-if not API_KEY:
-    raise ValueError(
-        "Le jeton PRIM est introuvable. "
-        "Vérifier la présence du fichier .env."
+    shapes = pd.read_parquet(
+        chemin, columns=["route_id", "route_short_name"]
     )
 
-gtfs_dir = "gtfs/"
-stops = pd.read_csv(gtfs_dir + "stops.txt")
+    # On sélectionne la ligne par son id unique
+    ligne = shapes[shapes["route_id"] == f"IDFM:{identifiant}"]
 
+    # On vérifie que l'id correspond à une seule ligne
+    if len(ligne) != 1:
+        raise ValueError(f"Impossible d'identifier la ligne {identifiant}.")
 
-def requete_prim_ligne(api_key=API_KEY, line_ref="STIF:Line::C01567:"):
+    line_name = ligne["route_short_name"].iloc[0]
+
+    if pd.isna(line_name):
+        raise ValueError(f"Valeur manquante dans route_short_name pour la ligne {identifiant}.")
+
+    # On construit la référence au format défini dans la documentation PRIM
+    line_ref = f"STIF:Line::{identifiant}:"
+
+    return line_ref, str(line_name)
+
+def chercher_lignes(line_name: str) -> pd.DataFrame:
+    """
+    Recherche les lignes de bus à partir de route_short_name.
+    Exemple : "4606".
+    L'utilisateur de notre future interface graphique connaît généralement
+    le numéro du bus, mais pas son identifiant technique.
+    """
+
+    chemin = Path(__file__).resolve().parent.parent / "gtfs" / "shapes.parquet"
+
+    shapes = pd.read_parquet(
+        chemin,
+        columns=["route_id", "route_short_name", "route_type",
+                 "operatorname", "networkname"]
+    )
+
+    # On sélectionne uniquement les bus ayant le route_short_name recherché.
+    lignes = shapes[
+        (shapes["route_short_name"].astype(str) == line_name)
+        & (shapes["route_type"] == "Bus")
+    ]
+
+    return lignes.reset_index(drop=True)
+
+def requete_prim_ligne(api_key: str, line_ref: str) -> dict:
     """
     Fait une requête à l'API d'IDFM :
     récupère les horaires en temps réel d'une ligne en particulier
@@ -82,7 +118,7 @@ def add_stop_names(df, stops):
     return df_final
 
 
-def siri_to_df(data, line_ref="STIF:Line::C01567:", line_name="4606", collecte_at=None):
+def siri_to_df(data: dict, line_ref: str, line_name: str, collecte_at=None) -> pd.DataFrame:
     """
     Transforme une réponse JSON de l'API PRIM (format SIRI)
     en DataFrame pandas.
@@ -245,28 +281,79 @@ def siri_to_df(data, line_ref="STIF:Line::C01567:", line_name="4606", collecte_a
     return df
 
 
-def collecter(api_key, stops, line_names):
-    # requête
+def collecter( api_key: str, stops: pd.DataFrame, line_ref: str, line_name: str) -> pd.DataFrame:
+    # requête PRIM pour la ligne sélectionnée
     collecte_at = pd.Timestamp.now(tz="Europe/Paris")
-    data = requete_prim_ligne(api_key)
-    # transformation
-    df_new = siri_to_df(data, collecte_at=collecte_at)
+    data = requete_prim_ligne(api_key, line_ref)
+    # transformation des données et ajout des informations sur les arrêts.
+    df_new = siri_to_df(data, line_ref, line_name, collecte_at=collecte_at)
+    """
+    Si aucune course n'est annoncée, notamment quand
+    la ligne choisie ne circule pas à l'heure de la collecte,
+    on retourne directement le df vide.
+    """
+    if df_new.empty:
+        return df_new
     df_new = add_stop_names(df_new, stops)
 
-    df_new = df_new[
-        df_new["line_name"].astype(str).isin(
-            [str(x) for x in line_names]
-        )
-    ].copy()
+    """
+    On n'a plus besoin de filtrer sur line_names car la requête PRIM
+    cible déjà la ligne souhaitée à partir de line_ref. 
+    """
 
     # Enlever les '.0'
     df_new["stop_id"] = df_new["stop_id"].astype("string").str.replace(r"\.0$", "", regex=True)
     return df_new
 
+def main() -> None:
+    # Loader le fichier .env (chacun l'a en local, personne ne le push .env est dans le gitignore)
+    load_dotenv(".env")
+    API_KEY = os.getenv("PRIM_API_KEY")
 
-df_horaires = collecter(API_KEY, stops, line_names)
-print(df_horaires)
+    # Vérification de la présence du jeton
+    if not API_KEY:
+        raise ValueError(
+            "Le jeton PRIM est introuvable. "
+            "Vérifier la présence du fichier .env."
+        )
 
-collecte_at = pd.Timestamp.now(tz="Europe/Paris")
-# df_horaires.to_csv("Horaires/prim-" + str(collecte_at) + ".csv", index=False)
-df_horaires.to_csv("Horaires/prim-" + collecte_at.strftime("%Y%m%dT%H%M%S") + ".csv", index=False)
+    gtfs_dir = "gtfs/"
+    stops = pd.read_csv(gtfs_dir + "stops.txt")
+
+    # On récupère le numéro de ligne renseigné par l'utilisateur.
+    parser = argparse.ArgumentParser(description="Récupération des horaires PRIM pour la ligne de bus choisie.")
+    parser.add_argument("line_name", help="Numéro de ligne, ex : 4606")
+    args = parser.parse_args()
+
+    lignes = chercher_lignes(args.line_name)
+
+    if lignes.empty:
+        raise ValueError(f"Ligne {args.line_name} introuvable.")
+
+    # Si plusieurs lignes ont le même numéro, on demande à l'utilisateur de choisir.
+    if len(lignes) > 1:
+        print(lignes[["route_id", "operatorname", "networkname"]])
+        choix = int(input("Sélectionner l'indice de la ligne : "))
+
+        if choix < 0 or choix >= len(lignes):
+            raise ValueError("Indice invalide.")
+    else:
+        choix = 0
+
+    # On récupère l'identifiant en enlevant le préfixe IDFM: de route_id.
+    identifiant = lignes["route_id"].iloc[choix].removeprefix("IDFM:")
+
+    line_ref, line_name = identifier_ligne(identifiant)
+
+    df_horaires = collecter(API_KEY, stops, line_ref, line_name)
+    print(df_horaires)
+
+    if df_horaires.empty:
+        print("Aucune prévision disponible pour la ligne", line_name)
+    else:
+        collecte_at = pd.Timestamp.now(tz="Europe/Paris")
+        df_horaires.to_csv("Horaires/prim-" + collecte_at.strftime("%Y%m%dT%H%M%S") + ".csv", index=False)
+
+# On peut importer les fonctions sans déclencher automatiquement une collecte.
+if __name__ == "__main__":
+    main()
