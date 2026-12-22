@@ -1,4 +1,8 @@
-pandas
+pandas>=2.0
 requests
 python-dotenv
-datetime
+pyarrow
+folium
+shapely
+tzdata
+pytest==8.4.2

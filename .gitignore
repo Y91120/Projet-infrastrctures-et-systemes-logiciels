@@ -224,3 +224,13 @@ __marimo__/
 
 # Fichiers trop gros
 gtfs/shapes.txt
+
+
+# --- Fichiers générés par le code (ne pas versionner) ---
+
+# Carte interactive générée par carte.py (se recrée avec: python carte.py)
+carte.html
+
+# Snapshots d'horaires créés par Horaires/requete_horaire.py à chaque collecte.
+# Chacun lance sa propre collecte avec son jeton PRIM, donc pas besoin de les partager.
+Horaires/*.csv
