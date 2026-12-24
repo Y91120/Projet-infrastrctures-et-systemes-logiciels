@@ -234,3 +234,4 @@ carte.html
 # Snapshots d'horaires créés par Horaires/requete_horaire.py à chaque collecte.
 # Chacun lance sa propre collecte avec son jeton PRIM, donc pas besoin de les partager.
 Horaires/*.csv
+/data/horaires/
