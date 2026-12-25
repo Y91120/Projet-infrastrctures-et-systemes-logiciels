@@ -6,3 +6,5 @@ folium
 shapely
 tzdata
 pytest==8.4.2
+streamlit
+streamlit-folium
