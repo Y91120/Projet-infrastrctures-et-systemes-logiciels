@@ -1,8 +1,10 @@
-"""Carte interactive d'une ligne de bus : tracé + arrêts + prochains passages + position ESTIMÉE d'un bus.
+"""Carte interactive d'une ligne de bus : tracé + arrêts + prochains passages + position ESTIMÉE des bus.
 
-Lancer depuis la racine du repo :  python Carte/carte.py   -> écrit carte.html
-La carte est générée à partir du dernier CSV disponible dans Horaires/.
+Lancer depuis la racine du repo :
+    python Carte/carte.py 4606   -> récupère les horaires du 4606 puis écrit carte.html
+    python Carte/carte.py        -> utilise le dernier CSV disponible dans Horaires/
 """
+import subprocess
 import sys
 from pathlib import Path
 
@@ -19,8 +21,10 @@ from Position.position_bus import (  # noqa: E402
 from Position.trace import TraceLigne  # noqa: E402
 
 
-JOURNEY_ID = None        # None = choix automatique ; sinon ex. "526RDSACLAY:VehicleJourney::12254020:LOC"
-HEURE_SIMULATION = None  # None = heure actuelle ; sinon ex. "2026-12-13 11:26:00" (heure de Paris)
+JOURNEY_ID = None  
+HEURE_SIMULATION = None 
+
+COULEURS_BUS = ["blue", "red", "orange", "purple"]  # une couleur par sens (aller, retour)
 
 
 def charger_trace(route_id: str):
@@ -39,10 +43,10 @@ def charger_trace(route_id: str):
 
     # Le nombre de tracés dépend des parcours de la ligne.
     if geom.geom_type == "MultiLineString":
-        segments = [list(g.coords) for g in geom.geoms] 
+        segments = [list(g.coords) for g in geom.geoms]
     elif geom.geom_type == "LineString":
         segments = [list(geom.coords)]
-    else :
+    else:
         raise ValueError(f"Type de géométrie non pris en charge : {geom.geom_type}")
 
     couleur = row["route_color"]
@@ -56,7 +60,7 @@ def charger_trace(route_id: str):
 def charger_horaires_recents() -> tuple[pd.DataFrame, str]:
     """Lit le dernier CSV de Horaires/ et ajoute la colonne ``passage`` (heure de passage, Paris)."""
     csv = max((ROOT / "Horaires").glob("prim-*.csv"), key=lambda p: p.stat().st_mtime)
-    df = pd.read_csv(csv, dtype={"stop_id": "string"})
+    df = pd.read_csv(csv, dtype={"stop_id": "string", "expected_arrival": "string", "expected_departure": "string"})
     df["passage"] = pd.to_datetime(
         df["expected_arrival"].fillna(df["expected_departure"]), format="mixed", utc=True
     ).dt.tz_convert("Europe/Paris")
@@ -95,16 +99,29 @@ def choisir_course_et_heure(df: pd.DataFrame):
 
 
 def ajouter_bus(m: folium.Map, df: pd.DataFrame, trace: TraceLigne | None = None) -> None:
-    """Ajoute le marqueur du bus estimé (en rouge) + une légende sur la carte."""
+    """Ajoute un marqueur par bus en circulation (une couleur par sens) + une légende."""
     choix = choisir_course_et_heure(df)
     if choix is None:
         print("Aucune course exploitable : pas de bus affiché.")
         return
     jid, heure, mode = choix
-    pos = estimer_position_course(df, jid, heure, trace)
-    print(f"Bus [{mode}] : {pos['status']} à {pos['estimated_at']}")
+    # Toutes les courses ; en simulation, seulement la course choisie.
+    courses = df["journey_id"].dropna().unique() if mode == "heure actuelle" else [jid]
 
-    if pos["latitude"] is not None:
+    # Une couleur par sens, et le nom des terminus pour la légende.
+    sens = sorted(df["direction"].dropna().unique())
+    couleurs = {s: COULEURS_BUS[i % len(COULEURS_BUS)] for i, s in enumerate(sens)}
+    legende_sens = ""
+    for s in sens:
+        terminus = " / ".join(df.loc[df["direction"] == s, "destination_name"].dropna().unique()[:2])
+        legende_sens += f"<span style='color:{couleurs[s]}'>●</span> bus vers {terminus or s}<br>"
+
+    nb_bus = 0
+    for jid in courses:
+        pos = estimer_position_course(df, jid, heure, trace)
+        if pos["latitude"] is None:  # course pas commencée ou terminée
+            continue
+        nb_bus += 1
         html = (
             f"<b>Bus {pos['line_name']} — position ESTIMÉE</b><br>"
             f"({'le long du tracé GTFS' if pos['method'] == 'shape_interpolation' else 'interpolation linéaire'}, pas de GPS)<br>"
@@ -116,16 +133,18 @@ def ajouter_bus(m: folium.Map, df: pd.DataFrame, trace: TraceLigne | None = None
         )
         folium.Marker(
             (pos["latitude"], pos["longitude"]),
-            icon=folium.Icon(color="red", icon="bus", prefix="fa"),
+            icon=folium.Icon(color=couleurs.get(pos["direction"], "gray"), icon="bus", prefix="fa"),
             popup=folium.Popup(html, max_width=300),
             tooltip="Bus (position estimée)",
         ).add_to(m)
+    print(f"{nb_bus} bus affiché(s) [{mode}]")
 
     legende = (
         '<div style="position:fixed;bottom:20px;left:20px;z-index:9999;background:white;'
         'padding:8px 12px;border:1px solid #888;border-radius:6px;font-size:13px">'
-        "<b>Légende</b><br>○ arrêt (prochains passages)<br>"
-        "<span style='color:#d33'>●</span> bus : position <b>estimée</b>, pas GPS<br>"
+        f"<b>Bus {df['line_name'].iloc[0]}</b><br>○ arrêt (prochains passages)<br>"
+        f"{legende_sens}"
+        "Positions <b>estimées</b>, pas GPS<br>"
         f"<small>Mode : {mode}</small></div>"
     )
     m.get_root().html.add_child(folium.Element(legende))
@@ -142,8 +161,6 @@ def main() -> None:
     line_ref = line_refs[0]
 
     # On passe du format PRIM au format GTFS.
-    # exemple : STIF:Line::C01567: -> IDFM:C01567
-    
     identifiant = line_ref.removeprefix("STIF:Line::").removesuffix(":")
     route_id = f"IDFM:{identifiant}"
     segments, couleur = charger_trace(route_id)
@@ -183,4 +200,13 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # python Carte/carte.py 4606 : on récupère d'abord les horaires de cette ligne.
+    if len(sys.argv) > 1:
+        dossier = ROOT / "Horaires"
+        avant = set(dossier.glob("prim-*.csv"))
+        subprocess.run([sys.executable, "Horaires/requete_horaire.py", sys.argv[1]], cwd=ROOT, check=True)
+        if set(dossier.glob("prim-*.csv")) == avant:  # pas de nouveau CSV : aucun passage prévu
+            sys.exit("Carte non mise à jour.")
     main()
+
+
