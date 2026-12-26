@@ -1,29 +1,27 @@
-"""Carte interactive d'une ligne de bus : tracé + arrêts + prochains passages + position ESTIMÉE d'un bus.
+"""Carte interactive des prévisions reçues depuis Kafka."""
 
-Lancer depuis la racine du repo :  python Carte/carte.py   -> écrit carte.html
-La carte est générée à partir du dernier CSV disponible dans Horaires/.
-"""
-import sys
+from functools import lru_cache
 from pathlib import Path
 
 import folium
 import pandas as pd
 from shapely import wkb
 
-ROOT = Path(__file__).parent.parent
-sys.path.insert(0, str(ROOT))  # pour pouvoir importer le package Position/
-
-from Position.position_bus import (  # noqa: E402
+from Position.position_bus import (
     estimer_position_course, preparer_arrets, selectionner_course,
 )
-from Position.trace import TraceLigne  # noqa: E402
+from Position.trace import TraceLigne
+
+ROOT = Path(__file__).resolve().parents[1]
+CARTE = ROOT / "carte.html"
 
 
 JOURNEY_ID = None        # None = choix automatique ; sinon ex. "526RDSACLAY:VehicleJourney::12254020:LOC"
 HEURE_SIMULATION = None  # None = heure actuelle ; sinon ex. "2026-12-13 11:26:00" (heure de Paris)
 
 
-def charger_trace(route_id: str):
+@lru_cache(maxsize=1)
+def charger_trace(route_id):
     """
     Récupère les tracés et la couleur de la ligne à partir de route_id.
     Exemple : "IDFM:C01567" pour le bus 4606.
@@ -53,22 +51,12 @@ def charger_trace(route_id: str):
     return segments, "#" + couleur
 
 
-def charger_horaires_recents() -> tuple[pd.DataFrame, str]:
-    """Lit le dernier CSV de Horaires/ et ajoute la colonne ``passage`` (heure de passage, Paris)."""
-    csv = max((ROOT / "Horaires").glob("prim-*.csv"), key=lambda p: p.stat().st_mtime)
-    df = pd.read_csv(csv, dtype={"stop_id": "string"})
-    df["passage"] = pd.to_datetime(
-        df["expected_arrival"].fillna(df["expected_departure"]), format="mixed", utc=True
-    ).dt.tz_convert("Europe/Paris")
-    return df, csv.name
-
-
-def choisir_course_et_heure(df: pd.DataFrame):
+def choisir_course_et_heure(df):
     """Choisit la course et l'heure pour placer le bus.
 
     1. JOURNEY_ID / HEURE_SIMULATION si renseignés ;
     2. sinon, une course en cours à l'heure actuelle ;
-    3. sinon (CSV ancien), la première course, à mi-parcours (simulation).
+    3. sinon, la première course, à mi-parcours (simulation).
 
     Returns:
         (journey_id, heure, mode) ou None si aucune course exploitable.
@@ -94,7 +82,7 @@ def choisir_course_et_heure(df: pd.DataFrame):
     return jid, debut + (fin - debut) / 2, "simulation (milieu de course, aucune course en cours)"
 
 
-def ajouter_bus(m: folium.Map, df: pd.DataFrame, trace: TraceLigne | None = None) -> None:
+def ajouter_bus(m, df, trace=None):
     """Ajoute le marqueur du bus estimé (en rouge) + une légende sur la carte."""
     choix = choisir_course_et_heure(df)
     if choix is None:
@@ -131,13 +119,13 @@ def ajouter_bus(m: folium.Map, df: pd.DataFrame, trace: TraceLigne | None = None
     m.get_root().html.add_child(folium.Element(legende))
 
 
-def main() -> None:
-    df, nom_csv = charger_horaires_recents()
+def generer_carte(df):
+    """Génère la carte à partir des horaires de la collecte courante."""
+    df = df.assign(passage=df["expected_arrival"].fillna(df["expected_departure"]))
 
-    # On vérifie que le CSV contient les prévisions d'une seule ligne.
     line_refs = df["line_ref"].dropna().unique()
     if len(line_refs) != 1 or df["line_ref"].isna().any():
-        raise ValueError("Le CSV doit contenir une seule valeur de line_ref.")
+        raise ValueError("La collecte doit contenir une seule valeur de line_ref.")
 
     line_ref = line_refs[0]
 
@@ -177,10 +165,9 @@ def main() -> None:
             popup=folium.Popup(html, max_width=250), tooltip=nom,
         ).add_to(m)
 
-    ajouter_bus(m, df, TraceLigne.depuis_gtfs(ROOT / "gtfs" / "shapes.parquet", route_id))
-    m.save(ROOT / "carte.html")
-    print(f"OK : carte.html ({nom_csv})")
-
-
-if __name__ == "__main__":
-    main()
+    ajouter_bus(m, df, TraceLigne(segments))
+    m.get_root().header.add_child(folium.Element('<meta http-equiv="refresh" content="30">'))
+    temporaire = CARTE.with_suffix(".tmp")
+    m.save(str(temporaire))
+    temporaire.replace(CARTE)
+    print(f"Carte mise à jour : {CARTE}")
