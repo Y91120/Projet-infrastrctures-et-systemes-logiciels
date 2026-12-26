@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from Carte import carte
 from Horaires.requete_horaire import chercher_lignes, collecter, identifier_ligne
 from Position.position_bus import estimer_position_course
+from Trafic import trafic
  
 ACTUALISATION = 60  # secondes entre deux mises à jour automatiques
 TOUTES = "Toutes les directions"
@@ -38,6 +39,32 @@ def charger_horaires(route_id: str) -> tuple[pd.DataFrame, pd.Timestamp]:
     return horaires, pd.Timestamp.now(tz="Europe/Paris")
  
  
+@st.cache_data(show_spinner="Lecture des horaires prévus...")
+def charger_prevus(route_id: str) -> pd.DataFrame:
+    return trafic.extraire_horaires_prevus(route_id)
+
+
+def afficher_trafic(horaires: pd.DataFrame, heure: pd.Timestamp, route_id: str) -> None:
+    """Affiche la pastille d'état du trafic. L'explication apparaît au survol."""
+    try:
+        etat, detail = trafic.etat_trafic(horaires, charger_prevus(route_id), heure)
+    except FileNotFoundError:  # fichiers GTFS non téléchargés
+        etat, detail = trafic.INCONNU, []
+    couleur, icone, texte = {
+        trafic.FLUIDE: ("green", ":material/check_circle:", "Trafic normal"),
+        trafic.PERTURBE: ("red", ":material/warning:", "Trafic perturbé"),
+        trafic.INCONNU: ("gray", ":material/help:", "Trafic inconnu"),
+    }[etat]
+    aide = "Pas assez de données pour comparer."
+    if etat != trafic.INCONNU:
+        aide = "Comparaison avec l'attente moyenne théorique, pour une personne qui arrive à l'arrêt sans regarder les horaires."
+    if etat == trafic.PERTURBE:
+        pire = max(detail, key=lambda d: d["en_plus"])
+        texte += (f" vers {pire['destination']} : environ {pire['en_plus']:.0f} min "
+                  f"d'attente en plus (arrêt {pire['arret']})")
+    st.badge(texte, icon=icone, color=couleur, help=aide)
+
+
 def bus_en_route(horaires: pd.DataFrame, heure: pd.Timestamp) -> pd.DataFrame:
     """Un bus par ligne du tableau, avec sa position entre deux arrêts."""
     bus = []
@@ -123,6 +150,9 @@ def afficher_ligne(numero: str, route_id: str) -> None:
         st.warning(f"Aucune prévision disponible pour le bus {numero} en ce moment.")
         return
  
+    # Avant le filtre : l'état concerne toute la ligne, dans les deux sens.
+    afficher_trafic(horaires, pd.Timestamp.now(tz="Europe/Paris"), route_id)
+
     # Même ordre que dans carte.py, pour garder la même couleur quand on filtre une direction.
     sens = sorted(horaires["direction"].dropna().unique())
     directions = sorted(horaires["destination_name"].dropna().unique())
