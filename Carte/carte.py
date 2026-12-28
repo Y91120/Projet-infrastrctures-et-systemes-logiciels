@@ -1,27 +1,23 @@
-"""Carte interactive des prévisions reçues depuis Kafka."""
+"""Carte commune à Streamlit et au suivi dans le navigateur."""
 
 from functools import lru_cache
+from html import escape
 from pathlib import Path
 
 import folium
 import pandas as pd
 from shapely import wkb
 
-from Position.position_bus import (
-    estimer_position_course, preparer_arrets, selectionner_course,
-)
+from Position.position_bus import estimer_position_course
 from Position.trace import TraceLigne
 
 ROOT = Path(__file__).resolve().parents[1]
 CARTE = ROOT / "carte.html"
+COULEURS_BUS = ["blue", "red", "orange", "purple"]
 
 
-JOURNEY_ID = None        # None = choix automatique ; sinon ex. "526RDSACLAY:VehicleJourney::12254020:LOC"
-HEURE_SIMULATION = None  # None = heure actuelle ; sinon ex. "2026-12-13 11:26:00" (heure de Paris)
-
-
-@lru_cache(maxsize=1)
-def charger_trace(route_id):
+@lru_cache(maxsize=32)
+def charger_trace(route_id: str):
     """
     Récupère les tracés et la couleur de la ligne à partir de route_id.
     Exemple : "IDFM:C01567" pour le bus 4606.
@@ -37,10 +33,10 @@ def charger_trace(route_id):
 
     # Le nombre de tracés dépend des parcours de la ligne.
     if geom.geom_type == "MultiLineString":
-        segments = [list(g.coords) for g in geom.geoms] 
+        segments = [list(g.coords) for g in geom.geoms]
     elif geom.geom_type == "LineString":
         segments = [list(geom.coords)]
-    else :
+    else:
         raise ValueError(f"Type de géométrie non pris en charge : {geom.geom_type}")
 
     couleur = row["route_color"]
@@ -51,123 +47,91 @@ def charger_trace(route_id):
     return segments, "#" + couleur
 
 
-def choisir_course_et_heure(df):
-    """Choisit la course et l'heure pour placer le bus.
-
-    1. JOURNEY_ID / HEURE_SIMULATION si renseignés ;
-    2. sinon, une course en cours à l'heure actuelle ;
-    3. sinon, la première course, à mi-parcours (simulation).
-
-    Returns:
-        (journey_id, heure, mode) ou None si aucune course exploitable.
-    """
-    maintenant = pd.Timestamp.now(tz="Europe/Paris")
-    heure_forcee = pd.Timestamp(HEURE_SIMULATION).tz_localize("Europe/Paris") if HEURE_SIMULATION else None
-    ids = [JOURNEY_ID] if JOURNEY_ID else list(df["journey_id"].dropna().unique())
-
-    plages = {}
-    for jid in ids:
-        arrets = preparer_arrets(selectionner_course(df, jid))
-        if len(arrets) >= 2:
-            plages[jid] = (arrets["arrivee"].iloc[0], arrets["depart"].iloc[-1])
-    if not plages:
-        return None
-
-    if heure_forcee is not None:
-        return next(iter(plages)), heure_forcee, "simulation (heure imposée)"
-    for jid, (debut, fin) in plages.items():
-        if debut <= maintenant <= fin:
-            return jid, maintenant, "heure actuelle"
-    jid, (debut, fin) = next(iter(plages.items()))
-    return jid, debut + (fin - debut) / 2, "simulation (milieu de course, aucune course en cours)"
+def prochains_passages(horaires, heure):
+    passage = horaires["expected_arrival"].fillna(horaires["expected_departure"])
+    # Quand le bus est déjà à quai, il reste visible jusqu'au départ.
+    passage = passage.where(passage >= heure, horaires["expected_departure"])
+    df = horaires.assign(passage=passage).dropna(subset=["stop_name"])
+    df = df[df["passage"] >= heure].sort_values("passage")
+    df["minutes"] = (df["passage"] - heure).dt.total_seconds() // 60
+    return df
 
 
-def ajouter_bus(m, df, trace=None):
-    """Ajoute le marqueur du bus estimé (en rouge) + une légende sur la carte."""
-    choix = choisir_course_et_heure(df)
-    if choix is None:
-        print("Aucune course exploitable : pas de bus affiché.")
-        return
-    jid, heure, mode = choix
-    pos = estimer_position_course(df, jid, heure, trace)
-    print(f"Bus [{mode}] : {pos['status']} à {pos['estimated_at']}")
+def bus_en_route(horaires, heure, route_id):
+    segments, _ = charger_trace(route_id)
+    trace = TraceLigne(segments)
+    bus = []
+    for jid, course in horaires.groupby("journey_id"):
+        pos = estimer_position_course(course, jid, heure, trace)
+        if pos["latitude"] is not None and pos["longitude"] is not None:
+            pos["destination"] = course["destination_name"].iloc[0]
+            bus.append(pos)
+    return bus
 
-    if pos["latitude"] is not None:
-        html = (
-            f"<b>Bus {pos['line_name']} — position ESTIMÉE</b><br>"
-            f"({'le long du tracé GTFS' if pos['method'] == 'shape_interpolation' else 'interpolation linéaire'}, pas de GPS)<br>"
-            f"Statut : {pos['status']}<br>"
-            f"Entre <b>{pos['previous_stop']}</b> et <b>{pos['next_stop']}</b><br>"
-            f"Avancement : {pos['progress']:.0%}<br>"
-            f"Heure : {heure:%H:%M:%S} ({mode})<br>"
-            f"<small>{pos['journey_id']}</small>"
+
+def texte(valeur):
+    if pd.isna(valeur):
+        return "Non renseigné"
+    return escape(str(valeur)).replace("`", "&#96;").replace("$", "&#36;")
+
+
+def construire_carte(df, heure, route_id, bus, sens):
+    segments, couleur = charger_trace(route_id)
+    m = folium.Map(tiles="OpenStreetMap")
+    for coords in segments:
+        points = [(lat, lon) for lon, lat, *_ in coords]
+        folium.PolyLine(points, color=couleur, weight=5, opacity=.8).add_to(m)
+    m.fit_bounds(m.get_bounds())
+
+    passages = prochains_passages(df, heure)
+    for (nom, lat, lon), groupe in passages.groupby(["stop_name", "stop_lat", "stop_lon"]):
+        html = f"<b>{texte(nom)}</b><br>" + "<br>".join(
+            f"{r.passage:%H:%M} → {texte(r.destination_name)}" for r in groupe.head(3).itertuples()
         )
-        folium.Marker(
-            (pos["latitude"], pos["longitude"]),
-            icon=folium.Icon(color="red", icon="bus", prefix="fa"),
-            popup=folium.Popup(html, max_width=300),
-            tooltip="Bus (position estimée)",
+        folium.CircleMarker(
+            (lat, lon), radius=6, color="#333", fill=True, fill_color="white", fill_opacity=1,
+            popup=folium.Popup(html, max_width=250), tooltip=texte(nom),
         ).add_to(m)
 
+    for pos in bus:
+        direction = pos["direction"]
+        i = sens.index(direction) if pd.notna(direction) and direction in sens else 0
+        titre = f"Bus {texte(pos['line_name'])} vers {texte(pos['destination'])}"
+        trajet = f"{texte(pos['previous_stop'])} → {texte(pos['next_stop'])}"
+        if pos["status"] == "at_stop":
+            trajet = "À l'arrêt " + texte(pos["previous_stop"])
+        mode = "tracé GTFS" if pos["method"] == "shape_interpolation" else "ligne droite"
+        detail = "à quai" if pos["status"] == "at_stop" else f"{pos['progress']:.0%} · {mode}"
+        folium.Marker(
+            (pos["latitude"], pos["longitude"]), tooltip=titre,
+            popup=folium.Popup(f"<b>{titre}</b><br>{trajet}<br>{detail}", max_width=300),
+            icon=folium.Icon(color=COULEURS_BUS[i % len(COULEURS_BUS)], icon="bus", prefix="fa"),
+        ).add_to(m)
+    bilan = f"{len(bus)} position(s) estimée(s)" if bus else "Aucune position estimable"
     legende = (
-        '<div style="position:fixed;bottom:20px;left:20px;z-index:9999;background:white;'
-        'padding:8px 12px;border:1px solid #888;border-radius:6px;font-size:13px">'
-        "<b>Légende</b><br>○ arrêt (prochains passages)<br>"
-        "<span style='color:#d33'>●</span> bus : position <b>estimée</b>, pas GPS<br>"
-        f"<small>Mode : {mode}</small></div>"
+        '<div style="position:fixed;bottom:25px;left:15px;z-index:1000;background:white;'
+        'padding:10px;border-radius:6px;color:#222">'
+        f"Bus {texte(df['line_name'].iloc[0])} · {heure:%d/%m %H:%M:%S}<br>{bilan} · sans GPS</div>"
     )
     m.get_root().html.add_child(folium.Element(legende))
+    return m
 
 
 def generer_carte(df):
-    """Génère la carte à partir des horaires de la collecte courante."""
-    df = df.assign(passage=df["expected_arrival"].fillna(df["expected_departure"]))
-
-    line_refs = df["line_ref"].dropna().unique()
-    if len(line_refs) != 1 or df["line_ref"].isna().any():
-        raise ValueError("La collecte doit contenir une seule valeur de line_ref.")
-
-    line_ref = line_refs[0]
-
-    # On passe du format PRIM au format GTFS.
-    # exemple : STIF:Line::C01567: -> IDFM:C01567
-    
-    identifiant = line_ref.removeprefix("STIF:Line::").removesuffix(":")
-    route_id = f"IDFM:{identifiant}"
-    segments, couleur = charger_trace(route_id)
-
-    # On récupère les coordonnées de tous les tracés de la ligne.
-    latitudes = [lat for coords in segments for lon, lat, *_ in coords]
-    longitudes = [lon for coords in segments for lon, lat, *_ in coords]
-
-    # On calcule les limites géographiques du parcours.
-    lat_min, lat_max = min(latitudes), max(latitudes)
-    lon_min, lon_max = min(longitudes), max(longitudes)
-
-    # On centre la carte sur le parcours de la ligne sélectionnée.
-    m = folium.Map(
-        location=[(lat_min + lat_max) / 2, (lon_min + lon_max) / 2],
-        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        attr="Tiles © Esri",
-    )
-    # On adapte le zoom pour que tous les tracés soient visibles.
-    m.fit_bounds([[lat_min, lon_min], [lat_max, lon_max]])
-
-    for coords in segments:
-        folium.PolyLine([(lat, lon) for lon, lat, *_ in coords], color=couleur, weight=5, opacity=.8).add_to(m)
-
-    arrets = df.dropna(subset=["passage", "stop_lat"])
-    for (nom, lat, lon), g in arrets.groupby(["stop_name", "stop_lat", "stop_lon"]):
-        g = g.sort_values("passage").head(3)
-        html = f"<b>{nom}</b><br>" + "<br>".join(f"{r.passage:%H:%M} → {r.destination_name}" for r in g.itertuples())
-        folium.CircleMarker(
-            (lat, lon), radius=6, color="#333", fill=True, fill_color="white", fill_opacity=1,
-            popup=folium.Popup(html, max_width=250), tooltip=nom,
-        ).add_to(m)
-
-    ajouter_bus(m, df, TraceLigne(segments))
-    m.get_root().header.add_child(folium.Element('<meta http-equiv="refresh" content="30">'))
-    temporaire = CARTE.with_suffix(".tmp")
-    m.save(str(temporaire))
-    temporaire.replace(CARTE)
-    print(f"Carte mise à jour : {CARTE}")
+    """Seul le lancement en ligne de commande écrit un fichier HTML."""
+    refresh = '<meta http-equiv="refresh" content="30">'
+    if df is None or df.empty:
+        message = "Collecte indisponible" if df is None else "Aucune prévision disponible"
+        html = f'<meta charset="utf-8">{refresh}<p>{message}</p>'
+    else:
+        if df["line_ref"].nunique() != 1 or df["line_ref"].isna().any():
+            raise ValueError("La carte attend une seule ligne.")
+        route_id = "IDFM:" + df["line_ref"].iloc[0].removeprefix("STIF:Line::").rstrip(":")
+        heure = df["collecte_at"].iloc[0]
+        bus = bus_en_route(df, heure, route_id)
+        sens = sorted(df["direction"].dropna().unique())
+        m = construire_carte(df, heure, route_id, bus, sens)
+        m.get_root().header.add_child(folium.Element(refresh))
+        html = m.get_root().render()
+    CARTE.write_text(html, encoding="utf-8")
+    print(f"Carte mise à jour dans {CARTE}")
