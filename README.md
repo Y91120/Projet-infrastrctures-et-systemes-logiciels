@@ -100,11 +100,13 @@ Le calcul se trouve dans [Position/suivi_gtfs.py](Position/suivi_gtfs.py). La pr
 
 ## Limites
 
-Quand les identifiants des deux sources ne correspondent pas, des prévisions de véhicules différents peuvent être attribuées à la même course, notamment si deux bus se suivent de près. Le compteur indique donc le nombre de positions que l’application a pu estimer. Il ne permet pas de connaître le nombre exact de bus en circulation.
+Il arrive que les identifiants des courses soient différents dans PRIM et dans le GTFS. On peut alors associer à une même course des prévisions qui concernent en réalité deux bus différents, surtout quand les bus se suivent de près. Le nombre de bus affichés sur la carte ne correspond donc pas forcément au nombre réel de bus en circulation.
 
-La lecture Kafka attend la confirmation de chaque publication. Ce mode ne rattrape pas automatiquement les messages manqués après une panne. Les archives locales sont produites au moment de la lecture.
+On attend la confirmation de chaque publication Kafka avant de lire et d'enregistrer les données. En cas de panne, les messages manqués ne sont pas automatiquement récupérés.
 
-L’estimation actuelle interpole entre deux arrêts, le long du tracé GTFS quand il est exploitable et en ligne droite sinon. Des branches communes, des horaires incohérents ou des arrêts manquants peuvent fausser cette estimation. Les horaires théoriques du dossier `gtfs/` ont une validité limitée. Vérifier `calendar.txt` et `calendar_dates.txt` si le trafic reste inconnu. Lors d’une mise à jour des données, remplacer les fichiers associés ensemble puis redémarrer Streamlit.
+Pour estimer la position d'un bus entre deux arrêts, on utilise le tracé GTFS lorsque c'est possible, et une interpolation en ligne droite sinon. Les erreurs dans les prévisions, les arrêts manquants ou les portions communes à plusieurs parcours peuvent affecter la qualité de l'estimation.
+
+Les horaires théoriques ne sont pas valables indéfiniment. Si l'indicateur de trafic reste inconnu, il faut vérifier les dates de service dans `calendar.txt` et `calendar_dates.txt`. Pour mettre à jour le GTFS, il faut remplacer les fichiers associés ensemble puis redémarrer Streamlit.
 
 ## Vérification
 
