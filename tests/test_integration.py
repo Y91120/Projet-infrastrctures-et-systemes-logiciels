@@ -17,12 +17,25 @@ ROUTE = "IDFM:C01567"
 
 
 @pytest.fixture
-def horaires():
+def horaires(monkeypatch):
+    # Parcours théorique avec les mêmes faux arrêts que les annonces.
+    courses = pd.DataFrame([
+        dict(trip_id=trip, service_id="test", stop_id="IDFM:" + code, stop_name=nom,
+             stop_lat=lat, stop_lon=lon, stop_sequence=i, arrivee=64800 + i * 180, depart=64800 + i * 180)
+        for trip, arrets in [("aller", [("012", "Plaine des Sports", 48.710339, 2.155688),
+                                        ("345", "Orme des Merisiers", 48.711871, 2.149778)]),
+                             ("retour", [("345", "Orme des Merisiers", 48.711871, 2.149778),
+                                         ("012", "Plaine des Sports", 48.710339, 2.155688)])]
+        for i, (code, nom, lat, lon) in enumerate(arrets)
+    ])
+    monkeypatch.setattr(carte, "charger_courses", lambda route: courses)
+
     lignes = []
     for jid, sens, destination, decalage in [
         ("A", "Aller", "Christ de Saclay", -1),
         ("B", "Retour", "Massy", -1),
         ("C", "Aller", "Christ de Saclay", 10),
+        ("D", "Retour", "Massy", 10),
     ]:
         arrets = [("012", "Plaine des Sports", 48.710339, 2.155688),
                   ("345", "Orme des Merisiers", 48.711871, 2.149778)]
@@ -39,7 +52,7 @@ def horaires():
 
 def test_deux_bus_et_un_depart_futur(horaires):
     bus = carte.bus_en_route(horaires, HEURE, ROUTE)
-    assert [b["journey_id"] for b in bus] == ["A", "B"]
+    assert [b["destination"] for b in bus] == ["Christ de Saclay", "Massy"]
     html = carte.construire_carte(horaires, HEURE, ROUTE, bus, ["Aller", "Retour"]).get_root().render()
     assert html.count("L.marker(") == 2
     assert "vers Christ de Saclay" in html and "vers Massy" in html
@@ -117,3 +130,12 @@ def test_interface_et_filtre(horaires, monkeypatch, tmp_path):
     app.text_input[0].set_value("702").run()
     assert not app.exception and len(app.selectbox[0].options) == 2
     assert not carte.CARTE.exists()
+
+
+def test_couleurs_sans_sens(horaires, monkeypatch, tmp_path):
+    monkeypatch.setattr(carte, "CARTE", tmp_path / "carte.html")
+    horaires["direction"] = None
+    carte.generer_carte(horaires)
+    html = carte.CARTE.read_text(encoding="utf-8")
+    assert '"markerColor": "blue"' in html and '"markerColor": "red"' in html
+

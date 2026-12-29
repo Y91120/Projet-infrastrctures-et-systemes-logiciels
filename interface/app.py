@@ -132,14 +132,20 @@ def afficher_ligne(numero: str, route_id: str) -> None:
     afficher_trafic(horaires, collecte, route_id)
 
     # Même ordre que dans carte.py, pour garder la même couleur quand on filtre une direction.
+    # Certaines lignes (la 1 par ex) n'indiquent pas le sens, la destination le remplace.
+    horaires = horaires.assign(direction=horaires["direction"].fillna(horaires["destination_name"]))
     sens = sorted(horaires["direction"].dropna().unique())
     directions = sorted(horaires["destination_name"].dropna().unique())
     direction = filtre.selectbox("Direction", [TOUTES, *directions], key=f"direction_{route_id}")
+    toute_la_ligne = horaires
     if direction != TOUTES:
         horaires = horaires[horaires["destination_name"] == direction]
 
     heure = collecte
-    bus = carte.bus_en_route(horaires, heure, route_id)
+    # Les bus sont cherchés avec toutes les annonces, puis filtrés. Sinon les destinations
+    # qui partagent un trajet seraient à nouveau séparées.
+    bus = [b for b in carte.bus_en_route(toute_la_ligne, heure, route_id)
+           if direction == TOUTES or b["destination"] == direction]
     m = carte.construire_carte(horaires, heure, route_id, bus, sens)
 
     c1, c2, c3 = st.columns(3)
