@@ -79,6 +79,14 @@ class TraceLigne:
             (arrêt trop loin, A et B au même endroit) : l'appelant doit alors garder
             l'interpolation linéaire.
         """
+        resultat = self.point_et_distance(a, b, alpha, tolerance_m)
+        return resultat[0] if resultat is not None else None
+
+    def point_et_distance(
+        self, a: tuple[float, float], b: tuple[float, float], alpha: float,
+        tolerance_m: float = TOLERANCE_M,
+    ) -> tuple[tuple[float, float], float] | None:
+        """Renvoie la position et la longueur en mètres du même trajet A-B."""
         pa, pb = Point(self._vers_metres(*a)), Point(self._vers_metres(*b))
         meilleurs = []
         for seg in self._segments:
@@ -95,4 +103,4 @@ class TraceLigne:
         _, _, seg, sa, sb = min(meilleurs, key=lambda c: (c[0], c[1]))
         morceau = substring(seg, sa, sb)
         p = morceau.interpolate(min(max(alpha, 0.0), 1.0), normalized=True)
-        return self._vers_latlon(p.x, p.y)
+        return self._vers_latlon(p.x, p.y), abs(sb - sa)

@@ -10,6 +10,7 @@ from shapely import wkb
 
 from Position.position_bus import estimer_position_course
 from Position.trace import TraceLigne
+from Position.suivi_gtfs import positions_ligne
 
 ROOT = Path(__file__).resolve().parents[1]
 CARTE = ROOT / "carte.html"
@@ -60,6 +61,10 @@ def prochains_passages(horaires, heure):
 def bus_en_route(horaires, heure, route_id):
     segments, _ = charger_trace(route_id)
     trace = TraceLigne(segments)
+    # Les anciens exports sans référence de terminus gardent leur calcul initial.
+    if "destination_ref" in horaires:
+        return positions_ligne(horaires, heure, route_id, trace, ROOT / "gtfs")
+
     bus = []
     for jid, course in horaires.groupby("journey_id"):
         pos = estimer_position_course(course, jid, heure, trace)
@@ -102,6 +107,10 @@ def construire_carte(df, heure, route_id, bus, sens):
             trajet = "À l'arrêt " + texte(pos["previous_stop"])
         mode = "tracé GTFS" if pos["method"] == "shape_interpolation" else "ligne droite"
         detail = "à quai" if pos["status"] == "at_stop" else f"{pos['progress']:.0%} · {mode}"
+        if "trip_id" in pos:
+            detail += " · horaire GTFS ajusté avec PRIM"
+            if pos["age_s"]:
+                detail += f" · dernier ajustement il y a {pos['age_s']:.0f} s"
         folium.Marker(
             (pos["latitude"], pos["longitude"]), tooltip=titre,
             popup=folium.Popup(f"<b>{titre}</b><br>{trajet}<br>{detail}", max_width=300),
