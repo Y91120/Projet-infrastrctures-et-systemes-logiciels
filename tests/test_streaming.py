@@ -36,6 +36,7 @@ def test_collecte_parquet_et_carte(tmp_path, monkeypatch):
     )
 
     kafka = Mock()
+    kafka.produce.side_effect = lambda *a, **kw: kw["on_delivery"](None, Mock(partition=lambda: 0, offset=lambda: 5))
     producer.publier(kafka, horaires)
     kafka.produce.assert_called_once()
     topic, contenu = kafka.produce.call_args.args

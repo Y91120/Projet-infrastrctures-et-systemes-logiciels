@@ -1,4 +1,4 @@
-pandas>=2.0
+pandas>=2.0,<3
 requests
 confluent-kafka
 python-dotenv
@@ -7,3 +7,4 @@ folium
 shapely
 tzdata
 pytest==8.4.2
+streamlit>=1.65,<2
