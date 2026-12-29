@@ -115,7 +115,8 @@ python -m pytest -q
 ```
 
 Les tests automatiques fonctionnent sans jeton ni broker. Ils couvrent notamment les lignes homonymes, les tracés, les horaires de nuit, l’indicateur, le stockage, le filtrage et les messages inattendus.
+*Remarque* : En complément des 57 tests automatiques, on a comparé les deux méthodes d'estimation sur 442 collectes PRIM réelles concernant sept lignes (4606, 38, 91, 179, 393, N14 et N63). Sur ces données, on est passé de 2 185 à 4 266 positions estimées. En heure de pointe, on n'a observé aucun recul ni déplacement entre deux positions successives d'une même course à plus de 100 km/h à vol d'oiseau. Ces résultats permettent d'évaluer la disponibilité et la cohérence des estimations, mais pas leur précision géographique, puisqu'on ne dispose pas des positions GPS réelles.
 
-Pour vérifier le flux réel après installation, ouvrir deux onglets sur deux lignes différentes en service. Vérifier que les fichiers Parquet apparaissent, que les heures de collecte avancent, que les destinations correspondent à chaque ligne et que le nombre de bus listés suit le filtre. Un message d’indisponibilité doit apparaître si Kafka est stoppé et qu’on force une actualisation.
+Pour vérifier le flux réel après installation : Ouvrir deux onglets sur deux lignes différentes en service. Vérifier que les fichiers Parquet apparaissent, que les heures de collecte avancent, que les destinations correspondent à chaque ligne et que le nombre de bus listés suit le filtre. Un message d’indisponibilité doit apparaître si Kafka est stoppé et qu’on force une actualisation.
 
 Pour diagnostiquer PRIM seul, `python Horaires/requete_horaire.py N63` écrit un CSV dans `Horaires/` si des données existent. L’interface ne relit pas ces CSV.
