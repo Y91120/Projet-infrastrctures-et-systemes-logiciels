@@ -117,3 +117,12 @@ def test_interface_et_filtre(horaires, monkeypatch, tmp_path):
     app.text_input[0].set_value("702").run()
     assert not app.exception and len(app.selectbox[0].options) == 2
     assert not carte.CARTE.exists()
+
+
+def test_couleurs_sans_sens(horaires, monkeypatch, tmp_path):
+    monkeypatch.setattr(carte, "CARTE", tmp_path / "carte.html")
+    horaires["direction"] = None
+    carte.generer_carte(horaires)
+    html = carte.CARTE.read_text(encoding="utf-8")
+    assert '"markerColor": "blue"' in html and '"markerColor": "red"' in html
+
