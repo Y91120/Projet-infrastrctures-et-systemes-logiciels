@@ -132,6 +132,8 @@ def afficher_ligne(numero: str, route_id: str) -> None:
     afficher_trafic(horaires, collecte, route_id)
 
     # Même ordre que dans carte.py, pour garder la même couleur quand on filtre une direction.
+    # Certaines lignes (le 6201 par ex) n'indiquent pas le sens, la destination le remplace.
+    horaires = horaires.assign(direction=horaires["direction"].fillna(horaires["destination_name"]))
     sens = sorted(horaires["direction"].dropna().unique())
     directions = sorted(horaires["destination_name"].dropna().unique())
     direction = filtre.selectbox("Direction", [TOUTES, *directions], key=f"direction_{route_id}")
