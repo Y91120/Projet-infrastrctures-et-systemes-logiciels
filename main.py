@@ -4,11 +4,9 @@ import argparse
 from time import sleep
 
 import requests
-from confluent_kafka import KafkaException
 
 from Carte.carte import generer_carte
-from Streaming.consumer import actualiser
-from Streaming.producer import choisir_ligne
+from Streaming.collecte import actualiser, choisir_ligne
 
 
 def main():
@@ -19,7 +17,7 @@ def main():
     while True:
         try:
             generer_carte(actualiser(route_id))
-        except (requests.RequestException, KafkaException, RuntimeError, BufferError) as erreur:
+        except requests.RequestException as erreur:
             print("Collecte impossible", erreur)
             generer_carte(None)
         sleep(30)

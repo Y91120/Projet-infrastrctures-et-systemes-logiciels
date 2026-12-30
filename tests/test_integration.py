@@ -5,11 +5,10 @@ from unittest.mock import Mock
 
 import pandas as pd
 import pytest
-from confluent_kafka import TopicPartition
 from streamlit.testing.v1 import AppTest
 
 from Carte import carte
-from Streaming import consumer, producer
+from Streaming import collecte
 from Trafic import trafic
 
 HEURE = pd.Timestamp("2026-12-24 18:00", tz="Europe/Paris")
@@ -62,45 +61,24 @@ def test_attente_a_quai(horaires):
 
 def test_ligne_ambigue():
     with pytest.raises(ValueError, match="C01426"):
-        producer.choisir_ligne("702")
+        collecte.choisir_ligne("702")
 
 
-def test_pas_de_message_si_prim_vide(monkeypatch):
-    monkeypatch.setattr(consumer, "produire", lambda route: None)
-    assert consumer.actualiser(ROUTE).empty
-
-
-def test_envoi_non_confirme(horaires):
-    with pytest.raises(RuntimeError, match="non confirmé"):
-        producer.publier(Mock(), horaires)
-
-
-def test_autre_ligne_refusee(horaires, monkeypatch, tmp_path):
-    monkeypatch.setattr(consumer, "DOSSIER", tmp_path)
-    message = Mock()
-    message.value.return_value = horaires.to_json(orient="records", date_format="iso").encode()
-    with pytest.raises(ValueError, match="ligne demandée"):
-        consumer.traiter_message(message, route_id="IDFM:C01083")
-    assert not list(tmp_path.iterdir())
-
-
-def test_offset_inattendu(monkeypatch):
-    client = Mock()
-    monkeypatch.setattr(consumer, "Consumer", lambda config: client)
-    message = client.poll.return_value
-    message.error.return_value = None
-    message.topic.return_value = producer.TOPIC
-    message.partition.return_value = 0
-    message.offset.return_value = 7
-    with pytest.raises(RuntimeError, match="expiré"):
-        consumer.consommer(TopicPartition(producer.TOPIC, 0, 6), ROUTE)
-    client.close.assert_called_once()
+def test_ligne_demandee(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Vérifie que la collecte cible la ligne sélectionnée."""
+    monkeypatch.setenv("PRIM_API_KEY", "test")
+    arrets: pd.DataFrame = pd.DataFrame()
+    requete: Mock = Mock(return_value=pd.DataFrame())
+    monkeypatch.setattr(collecte, "arrets", Mock(return_value=arrets))
+    monkeypatch.setattr(collecte, "collecter", requete)
+    collecte.actualiser(ROUTE)
+    requete.assert_called_once_with("test", arrets, "STIF:Line::C01567:", "4606")
 
 
 def test_interface_et_filtre(horaires, monkeypatch, tmp_path):
     monkeypatch.setenv("PRIM_API_KEY", "test")
     appel = Mock(return_value=horaires)
-    monkeypatch.setattr(consumer, "actualiser", appel)
+    monkeypatch.setattr(collecte, "actualiser", appel)
     monkeypatch.setattr(trafic, "extraire_horaires_prevus", lambda route: pd.DataFrame())
     indicateur = Mock(return_value=(trafic.INCONNU, []))
     monkeypatch.setattr(trafic, "etat_trafic", indicateur)

@@ -10,9 +10,8 @@ import streamlit as st
 from dotenv import load_dotenv
 
 from Carte import carte
-from confluent_kafka import KafkaException
 from Horaires.requete_horaire import chercher_lignes
-from Streaming import consumer
+from Streaming.collecte import actualiser
 from Trafic import trafic
 
 ACTUALISATION = 30  # secondes entre deux mises à jour automatiques
@@ -26,7 +25,7 @@ def couleur_ligne(route_id: str) -> str:
 
 @st.cache_data(ttl=ACTUALISATION - 5, show_spinner="Récupération des horaires...")
 def charger_horaires(route_id: str) -> tuple[pd.DataFrame, pd.Timestamp | None]:
-    horaires = consumer.actualiser(route_id)
+    horaires = actualiser(route_id)
     return horaires, None if horaires.empty else horaires["collecte_at"].iloc[0]
 
 
@@ -117,9 +116,6 @@ def afficher_ligne(numero: str, route_id: str) -> None:
         horaires, collecte = charger_horaires(route_id)
     except requests.RequestException:
         st.error("PRIM ne répond pas. Nouvel essai automatique dans 30 secondes.")
-        return
-    except (KafkaException, RuntimeError, BufferError):
-        st.error("Kafka indisponible. Vérifiez le service avec docker compose ps.")
         return
     except ValueError as erreur:
         st.error(str(erreur))

@@ -1,6 +1,5 @@
 pandas>=2.0,<3
 requests
-confluent-kafka
 python-dotenv
 pyarrow
 folium

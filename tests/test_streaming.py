@@ -1,23 +1,30 @@
-"""Tests du streaming sans connexion à Kafka ni à PRIM."""
+"""Tests du suivi sans connexion à PRIM."""
 
+from pathlib import Path
 from unittest.mock import Mock
 
 import pandas as pd
+import pytest
 
 from Carte import carte
-from Streaming import consumer, producer
+from Streaming import collecte
 
 
-def test_collecte_vide():
-    """Une collecte vide ne publie aucun message."""
-    kafka = Mock()
-    producer.publier(kafka, pd.DataFrame())
-    kafka.produce.assert_not_called()
+def test_collecte_vide(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Vérifie qu'une collecte vide ne crée aucune archive."""
+    monkeypatch.setattr(collecte, "DOSSIER", tmp_path)
+    monkeypatch.setenv("PRIM_API_KEY", "test")
+    monkeypatch.setattr(collecte, "arrets", Mock(return_value=pd.DataFrame()))
+    monkeypatch.setattr(collecte, "collecter", Mock(return_value=pd.DataFrame()))
+    assert collecte.actualiser("IDFM:C01567").empty
+    assert not list(tmp_path.iterdir())
 
 
-def test_collecte_parquet_et_carte(tmp_path, monkeypatch):
-    """Un message produit un fichier Parquet et la carte du bus."""
-    horaires = pd.DataFrame(
+def test_collecte_parquet_et_carte(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Vérifie le passage direct des horaires à l'archive et à la carte."""
+    horaires: pd.DataFrame = pd.DataFrame(
         {
             "journey_id": ["A", "A"],
             "line_name": "4606",
@@ -35,28 +42,34 @@ def test_collecte_parquet_et_carte(tmp_path, monkeypatch):
         }
     )
 
-    kafka = Mock()
-    kafka.produce.side_effect = lambda *a, **kw: kw["on_delivery"](None, Mock(partition=lambda: 0, offset=lambda: 5))
-    producer.publier(kafka, horaires)
-    kafka.produce.assert_called_once()
-    topic, contenu = kafka.produce.call_args.args
-    assert topic == "bus-horaires"
+    for colonne in (
+        "collecte_at",
+        "recorded_at",
+        "expected_arrival",
+        "expected_departure",
+    ):
+        horaires[colonne] = pd.to_datetime(horaires[colonne], utc=True).dt.tz_convert(
+            "Europe/Paris"
+        )
 
-    monkeypatch.setattr(consumer, "DOSSIER", tmp_path)
+    monkeypatch.setenv("PRIM_API_KEY", "test")
+    monkeypatch.setattr(collecte, "arrets", Mock(return_value=pd.DataFrame()))
+    monkeypatch.setattr(collecte, "collecter", Mock(return_value=horaires))
+    monkeypatch.setattr(collecte, "DOSSIER", tmp_path)
     monkeypatch.setattr(carte, "CARTE", tmp_path / "carte.html")
-    message = Mock()
-    message.value.return_value = contenu.encode()
-    consumer.traiter_message(message)
+    resultat: pd.DataFrame = collecte.actualiser("IDFM:C01567")
+    assert resultat is horaires
+    carte.generer_carte(resultat)
 
-    fichiers = list(tmp_path.glob("*.parquet"))
+    fichiers: list[Path] = list(tmp_path.glob("*.parquet"))
     assert len(fichiers) == 1
-    df = pd.read_parquet(fichiers[0])
+    df: pd.DataFrame = pd.read_parquet(fichiers[0])
     assert df["journey_id"].tolist() == ["A", "A"]
     assert df["stop_id"].tolist() == ["012", "345"]
     assert df["expected_arrival"].iloc[0].hour == 11
     assert pd.isna(df["expected_arrival"].iloc[1])
 
-    html = carte.CARTE.read_text(encoding="utf-8")
+    html: str = carte.CARTE.read_text(encoding="utf-8")
     assert 'http-equiv="refresh" content="30"' in html
     assert "11:15" in html
     assert "Bus 4606" in html

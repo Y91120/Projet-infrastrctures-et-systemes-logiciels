@@ -17,7 +17,7 @@ L’API utilisée ne fournit pas les coordonnées des véhicules. Par exemple, s
 
 ## Installation
 
-Utiliser Python 3.10 à 3.12, Docker avec Compose et un jeton PRIM autorisé pour `requete-ligne`. Depuis la racine du dépôt sous PowerShell, exécuter les commandes suivantes.
+Utiliser Python 3.10 à 3.12 et un jeton PRIM autorisé pour `requete-ligne`. Depuis la racine du dépôt sous PowerShell, exécuter les commandes suivantes.
 
 ```powershell
 python -m venv .venv
@@ -31,7 +31,6 @@ Sous Linux ou macOS, activer l’environnement avec `source .venv/bin/activate` 
 ## Suivi dans Streamlit
 
 ```sh
-docker compose up -d --wait
 python -m streamlit run interface/app.py
 ```
 
@@ -42,18 +41,17 @@ L’écran s’actualise toutes les 30 secondes tant que la page est active. Les
 ## Suivi sans Streamlit
 
 ```sh
-docker compose up -d --wait
 python main.py 4606
 ```
 
 Ouvrir `carte.html` dans un navigateur. Le programme réécrit ce fichier à chaque tour puis attend 30 secondes. Lancer une seule instance de ce mode par dossier. Sans argument, le terminal demande la ligne. Pour lever une ambiguïté, utiliser par exemple `python main.py IDFM:C01426`.
 
-Les deux modes sont autonomes. Pour arrêter le suivi, utiliser Ctrl+C puis `docker compose stop`. Si le port 19092 est déjà utilisé, vérifier si Kafka tourne dans une autre copie du projet. Pour utiliser un broker externe, définir la variable d’environnement `KAFKA_BOOTSTRAP_SERVERS` avant le lancement.
+Les deux modes sont autonomes. Pour arrêter le suivi, utiliser Ctrl+C.
 
-## Du message à la carte
+## De la collecte à la carte
 
-1. Le producteur appelle PRIM pour la ligne choisie et publie chaque collecte non vide en JSON sur `bus-horaires`, avec la référence de ligne comme clé.
-2. Kafka confirme la partition et la position du message (offset). Le consommateur lit précisément ce message et vérifie la ligne avant de l’enregistrer en Parquet dans `data/horaires/`. Deux lignes suivies en parallèle peuvent donc partager le topic.
+1. Le module Streaming interroge PRIM pour la ligne choisie.
+2. Il enregistre chaque collecte non vide en Parquet dans `data/horaires/` et transmet directement les horaires à l’affichage.
 3. Le calcul utilise l’heure de collecte à Paris. Les bus sans position estimable restent absents de la carte. Les horaires à venir peuvent rester visibles. Une collecte vide ne déclenche aucune simulation.
 4. Streamlit compare l’attente annoncée à l’attente théorique. Le module Trafic utilise les courses GTFS pour prolonger les annonces partielles. Un écart supérieur à deux minutes à un arrêt peut déclencher une alerte. Cette mesure ne donne pas le retard individuel de chaque véhicule.
 
@@ -102,8 +100,6 @@ Le calcul se trouve dans [Position/suivi_gtfs.py](Position/suivi_gtfs.py). La pr
 
 Il arrive que les identifiants des courses soient différents dans PRIM et dans le GTFS. On peut alors associer à une même course des prévisions qui concernent en réalité deux bus différents, surtout quand les bus se suivent de près. Le nombre de bus affichés sur la carte ne correspond donc pas forcément au nombre réel de bus en circulation.
 
-On attend la confirmation de chaque publication Kafka avant de lire et d'enregistrer les données. En cas de panne, les messages manqués ne sont pas automatiquement récupérés.
-
 Pour estimer la position d'un bus entre deux arrêts, on utilise le tracé GTFS lorsque c'est possible, et une interpolation en ligne droite sinon. Les erreurs dans les prévisions, les arrêts manquants ou les portions communes à plusieurs parcours peuvent affecter la qualité de l'estimation.
 
 Les horaires théoriques ne sont pas valables indéfiniment. Si l'indicateur de trafic reste inconnu, il faut vérifier les dates de service dans `calendar.txt` et `calendar_dates.txt`. Pour mettre à jour le GTFS, il faut remplacer les fichiers associés ensemble puis redémarrer Streamlit.
@@ -114,9 +110,9 @@ Les horaires théoriques ne sont pas valables indéfiniment. Si l'indicateur de 
 python -m pytest -q
 ```
 
-Les tests automatiques fonctionnent sans jeton ni broker. Ils couvrent notamment les lignes homonymes, les tracés, les horaires de nuit, l’indicateur, le stockage, le filtrage et les messages inattendus.
-*Remarque* : En complément des 57 tests automatiques, on a comparé les deux méthodes d'estimation sur 442 collectes PRIM réelles concernant sept lignes (4606, 38, 91, 179, 393, N14 et N63). Sur ces données, on est passé de 2 185 à 4 266 positions estimées. En heure de pointe, on n'a observé aucun recul ni déplacement entre deux positions successives d'une même course à plus de 100 km/h à vol d'oiseau. Ces résultats permettent d'évaluer la disponibilité et la cohérence des estimations, mais pas leur précision géographique, puisqu'on ne dispose pas des positions GPS réelles.
+Les tests automatiques fonctionnent sans jeton. Ils couvrent notamment les lignes homonymes, les tracés, les horaires de nuit, l’indicateur, le stockage, le filtrage et la sélection de la ligne à interroger.
+*Remarque* : En complément des tests automatiques, on a comparé les deux méthodes d'estimation sur 442 collectes PRIM réelles concernant sept lignes (4606, 38, 91, 179, 393, N14 et N63). Sur ces données, on est passé de 2 185 à 4 266 positions estimées. En heure de pointe, on n'a observé aucun recul ni déplacement entre deux positions successives d'une même course à plus de 100 km/h à vol d'oiseau. Ces résultats permettent d'évaluer la disponibilité et la cohérence des estimations, mais pas leur précision géographique, puisqu'on ne dispose pas des positions GPS réelles.
 
-Pour vérifier le flux réel après installation : Ouvrir deux onglets sur deux lignes différentes en service. Vérifier que les fichiers Parquet apparaissent, que les heures de collecte avancent, que les destinations correspondent à chaque ligne et que le nombre de bus listés suit le filtre. Un message d’indisponibilité doit apparaître si Kafka est stoppé et qu’on force une actualisation.
+Pour vérifier le flux réel après installation : Ouvrir deux onglets sur deux lignes différentes en service. Vérifier que les fichiers Parquet apparaissent, que les heures de collecte avancent, que les destinations correspondent à chaque ligne et que le nombre de bus listés suit le filtre.
 
 Pour diagnostiquer PRIM seul, `python Horaires/requete_horaire.py N63` écrit un CSV dans `Horaires/` si des données existent. L’interface ne relit pas ces CSV.
