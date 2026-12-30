@@ -137,6 +137,8 @@ def generer_carte(df):
             raise ValueError("La carte attend une seule ligne.")
         route_id = "IDFM:" + df["line_ref"].iloc[0].removeprefix("STIF:Line::").rstrip(":")
         heure = df["collecte_at"].iloc[0]
+        # Certaines lignes (le 6201 par ex) n'indiquent pas le sens, la destination le remplace.
+        df = df.assign(direction=df["direction"].fillna(df["destination_name"]))
         bus = bus_en_route(df, heure, route_id)
         sens = sorted(df["direction"].dropna().unique())
         m = construire_carte(df, heure, route_id, bus, sens)
