@@ -1,0 +1,56 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: bus-tracking
+spec:
+  selector:
+    matchLabels:
+      app: bus-tracking
+  template:
+    metadata:
+      labels:
+        app: bus-tracking
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: streamlit
+          image: docker.io/votre-compte/bus-tracking:latest
+          imagePullPolicy: Always
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          env:
+            - name: PRIM_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: bus-tracking-prim
+                  key: PRIM_API_KEY
+          readinessProbe:
+            httpGet:
+              path: /_stcore/health
+              port: 8501
+          resources:
+            requests:
+              cpu: 250m
+              memory: 1Gi
+            limits:
+              cpu: "2"
+              memory: 4Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: bus-tracking
+spec:
+  selector:
+    app: bus-tracking
+  ports:
+    - port: 80
+      targetPort: 8501

@@ -150,6 +150,9 @@ activemq-data/
 *.sage.py
 
 # Environments
+/config.sh
+/kubernetes/app.yaml
+/kubernetes/ingress.yaml
 .env
 .envrc
 .venv

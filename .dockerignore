@@ -1,0 +1,14 @@
+**
+!requirements.txt
+!Carte/*.py
+!Horaires/*.py
+!Position/*.py
+!Streaming/*.py
+!Trafic/*.py
+!interface/*.py
+!gtfs/calendar.txt
+!gtfs/calendar_dates.txt
+!gtfs/stops.txt
+!gtfs/trips.txt
+!gtfs/stop_times.parquet
+!gtfs/shapes.parquet

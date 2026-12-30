@@ -1,5 +1,7 @@
 # Bus Tracking — Île-de-France
 
+[Accéder à l’application sur SSP Cloud](https://bus-tracking-elliot.lab.sspcloud.fr)
+
 L’application affiche les positions estimées des bus, les prochains passages et un indicateur d’attente sur la ligne. Les positions sont estimées à partir des horaires théoriques et des prévisions de passage, sans mesure GPS.
 
 ## Les données utilisées
@@ -15,7 +17,9 @@ On utilise deux sources d’Île-de-France Mobilités qui donnent des informatio
 
 L’API utilisée ne fournit pas les coordonnées des véhicules. Par exemple, si PRIM annonce un passage à Moulon dans trois minutes, on sait quand le bus est attendu à cet arrêt. Il reste à déterminer où il se trouve entre-temps.
 
-## Installation
+## Installation locale
+
+Pour utiliser Docker ou gérer l’application sur SSP Cloud, consulter le [guide de conteneurisation et de déploiement](kubernetes/README.md).
 
 Utiliser Python 3.10 à 3.12 et un jeton PRIM autorisé pour `requete-ligne`. Depuis la racine du dépôt sous PowerShell, exécuter les commandes suivantes.
 
